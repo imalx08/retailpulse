@@ -1,0 +1,107 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RetailPulse: sales and retention</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#132a3e;--mute:#566b7c;--line:#d5dee4;--teal:#0f7c80;--gold:#d98e04}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+header{background:var(--ink);color:#fff;padding:20px 24px}h1,h2{font-family:"Bricolage Grotesque",system-ui;margin:0}h1{font-size:28px}h2{font-size:17px;margin-bottom:10px}
+header p{margin:4px 0 0;opacity:.8}main{max-width:1200px;margin:auto;padding:16px}
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:16px}label{display:grid;font-size:12px;color:var(--mute)}
+select,input,button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{background:var(--teal);border-color:var(--teal);color:#fff;cursor:pointer}:focus-visible{outline:3px solid var(--gold)}
+#kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--card);border-top:4px solid var(--teal)}
+#kpis div{padding:14px 16px;color:var(--mute)}#kpis b{display:block;font-size:23px;color:var(--ink)}
+#insights{border-left:4px solid var(--gold);background:var(--card);padding:14px 18px;margin:16px 0}#insights ul{margin:0;padding-left:18px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}section{background:var(--card);border:1px solid var(--line);padding:16px;min-width:0}
+.wide{grid-column:1/-1}.chart{position:relative;height:260px}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:600}
+#status{color:#b3261e}footer{color:var(--mute);padding:16px 0;font-size:12px}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<header><h1>RetailPulse</h1><p>Where revenue comes from, who is slipping away, and what drives returns.</p></header>
+<main>
+<div class="filters">
+<label>City<select id="city"><option value="">All cities</option></select></label>
+<label>Category<select id="category"><option value="">All categories</option></select></label>
+<label>From<input type="date" id="start"></label><label>To<input type="date" id="end"></label>
+<small>Pick a From date to compare with the previous period.</small><button id="reset">Reset filters</button><span id="status" role="status"></span></div>
+<div id="kpis"></div><div id="insights"></div>
+<div class="grid">
+<section class="wide"><h2>Monthly revenue and profit</h2><div class="chart"><canvas id="monthly"></canvas></div></section>
+<section><h2>Revenue by category</h2><div class="chart"><canvas id="cat"></canvas></div></section>
+<section><h2>Revenue by city</h2><div class="chart"><canvas id="cities"></canvas></div></section>
+<section><h2>Return rate by delivery time (days)</h2><div class="chart"><canvas id="delivery"></canvas></div></section>
+<section class="wide"><h2>Customer segments (RFM)</h2><div class="scroll" id="segments"></div>
+<p><select id="segment" aria-label="Segment to export"><option value="">All segments</option></select> <button id="export">Download CSV</button></p></section>
+<section class="wide"><h2>Cohort retention: % of customers buying again, by months since first order</h2><div class="scroll" id="cohort"></div></section>
+<section class="wide"><h2>Top products</h2><div class="scroll" id="products"></div></section>
+</div><footer id="quality"></footer></main>
+<script>
+const $=id=>document.getElementById(id), keys=["city","category","start","end"], charts={};
+const inr=n=>"₹"+Math.round(n).toLocaleString("en-IN"), pct=n=>n==null?"n/a":n.toFixed(1)+"%";
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const params=()=>new URLSearchParams(keys.filter(k=>$(k).value).map(k=>[k,$(k).value]));
+const table=(head,rows)=>rows.length?`<table><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr>${rows.join("")}</table>`:"Not enough matching orders. Widen the filters.";
+function chart(id,type,labels,sets,opts={}){
+ if(!window.Chart){$("status").textContent="Charts need internet access to load Chart.js.";return}
+ charts[id]?.destroy();
+ charts[id]=new Chart($(id),{type,data:{labels,datasets:sets},options:{maintainAspectRatio:false,locale:"en-IN",plugins:{legend:{display:sets.length>1}},...opts}});
+}
+function delta(k,p,key){
+ if(!p||!p.orders||k[key]==null||p[key]==null)return"";
+ const isRate=key.endsWith("rate"), v=isRate?k[key]-p[key]:100*(k[key]-p[key])/Math.abs(p[key]||1);
+ return`<small>${v>0?"+":""}${v.toFixed(1)}${isRate?" points":"%"} vs previous period</small>`;
+}
+const ACTIONS={"Champions":"Early access and referral rewards","Loyal":"Offer bundles and upgrades","At risk":"Send a win-back offer","New or promising":"Nudge a second order","Lost":"Low-cost reactivation only","Needs attention":"Remind with relevant picks"};
+let seq=0;
+async function load(){
+ const mine=++seq; $("status").textContent="Loading…";
+ const res=await fetch("/api/dashboard?"+params()).catch(()=>null);
+ if(mine!==seq)return;
+ if(!res?.ok){$("status").textContent="Could not load data. Check that app.py is running.";return}
+ const d=await res.json(); if(mine!==seq)return; $("status").textContent="";
+ const k=d.kpi;
+ $("kpis").innerHTML=[["Revenue",inr(k.revenue)],["Gross profit",inr(k.profit)],["Delivered orders",k.orders.toLocaleString("en-IN")],["Average order value",inr(k.aov)],["Customers",k.customers.toLocaleString("en-IN")],["Repeat rate",pct(k.repeat_rate)],["Return rate",pct(k.return_rate)]].map(([a,b],i)=>`<div>${a}<b>${b}</b>${delta(k,d.previous,["revenue","profit","orders","aov","customers","repeat_rate","return_rate"][i])}</div>`).join("");
+ insights(d);
+ const col=k=>x=>x[k], T="#0f7c80", G="#d98e04";
+ chart("monthly","line",d.monthly.map(col("month")),[{label:"Revenue",data:d.monthly.map(col("revenue")),borderColor:T,backgroundColor:T},{label:"Profit",data:d.monthly.map(col("profit")),borderColor:G,backgroundColor:G}]);
+ chart("cat","bar",d.category.map(col("category")),[{data:d.category.map(col("revenue")),backgroundColor:T}]);
+ chart("cities","bar",d.city.map(col("city")),[{data:d.city.map(col("revenue")),backgroundColor:"#132a3e"}],{indexAxis:"y"});
+ chart("delivery","bar",d.delivery.map(col("days")),[{label:"Return rate %",data:d.delivery.map(col("return_rate")),backgroundColor:G}]);
+ $("segments").innerHTML=table(["Segment","Customers","Revenue","Suggested action"],d.segments.map(s=>`<tr><td>${s.segment}</td><td>${s.customers}</td><td>${inr(s.revenue)}</td><td>${ACTIONS[s.segment]}</td></tr>`));
+ const chosen=$("segment").value;
+ $("segment").innerHTML='<option value="">All segments</option>'+d.segments.map(s=>`<option>${s.segment}</option>`).join(""); $("segment").value=chosen;
+ if($("segment").selectedIndex<0)$("segment").value="";
+ $("products").innerHTML=table(["Product","Category","Units","Revenue","Margin"],d.products.map(p=>`<tr><td>${esc(p.product)}</td><td>${esc(p.category)}</td><td>${p.units}</td><td>${inr(p.revenue)}</td><td>${pct(p.margin)}</td></tr>`));
+ cohorts(d.cohort);
+}
+function cohorts(rows){
+ const m={}; rows.forEach(r=>{(m[r.cohort]??={o:r.observable,v:{}}).v[r.month_no]=r.active});
+ $("cohort").innerHTML=table(["First order","Customers",1,2,3,4,5,6],Object.entries(m).filter(([,c])=>c.v[0]>=10).slice(-12).map(([name,c])=>`<tr><td>${name}</td><td>${c.v[0]}</td>`+[1,2,3,4,5,6].map(i=>{
+  if(i>c.o)return"<td></td>"; const p=100*(c.v[i]||0)/c.v[0];
+  return`<td style="background:rgba(15,124,128,${Math.min(p/70,.8)});color:${p>35?"#fff":"inherit"}">${p.toFixed(0)}%</td>`}).join("")+"</tr>"));
+}
+function insights(d){
+ if(!d.kpi.orders){$("insights").textContent="No delivered orders match these filters.";return}
+ const out=[], top=d.category[0];
+ out.push(`${top.category} brings the most revenue (${pct(100*top.revenue/d.kpi.revenue)}) at a ${pct(top.margin)} margin.`);
+ const rate=f=>{const r=d.delivery.filter(f),n=r.reduce((a,x)=>a+x.orders,0);return n?r.reduce((a,x)=>a+x.orders*x.return_rate,0)/n:null};
+ const fast=rate(x=>x.days<=4), slow=rate(x=>x.days>4);
+ if(fast!=null&&slow!=null)out.push(`Orders taking over 4 days are returned at ${pct(slow)}, against ${pct(fast)} for faster ones.`);
+ const risk=d.segments.find(s=>s.segment==="At risk");
+ if(risk)out.push(`${risk.customers} at-risk customers account for ${inr(risk.revenue)} of past revenue. Target them with a win-back offer.`);
+ $("insights").innerHTML="<h2>What the data says</h2><ul>"+out.map(t=>`<li>${t}</li>`).join("")+"</ul>";
+}
+keys.forEach(k=>$(k).onchange=load);
+$("reset").onclick=()=>{keys.forEach(k=>$(k).value="");load()};
+$("export").onclick=()=>{const p=params();if($("segment").value)p.set("segment",$("segment").value);location.href="/api/export?"+p};
+(async()=>{try{
+ const m=await (await fetch("/api/meta")).json();
+ [["city",m.cities],["category",m.categories]].forEach(([id,l])=>l.forEach(v=>$(id).add(new Option(v))));
+ const q=m.quality;
+ $("quality").textContent=`Synthetic data, ${m.range.start} to ${m.range.end}. Cleaning: ${q.raw_orders} raw rows, ${q.duplicates_removed} duplicates and ${q.invalid_qty_dropped} invalid quantities removed, ${q.missing_discounts_filled} missing discounts filled, ${q.city_names_fixed} city names fixed.`;
+ load();
+}catch{$("status").textContent="Could not load data. Run etl.py, then restart app.py."}
+})();
+</script></body></html>
