@@ -1,1 +1,6 @@
-
+retail.db
+raw_*.csv
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
