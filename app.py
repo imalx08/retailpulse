@@ -1,15 +1,13 @@
-
 """Flask backend. Run: python etl.py && python app.py"""
 import csv, io, os, sqlite3
 from datetime import date, timedelta
 from flask import Flask, Response, jsonify, render_template, request, abort
+import etl
 import queries as Q
 
 app = Flask(__name__)
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "retail.db")
-if not os.path.exists(DB):
-    import etl
-    etl.build()
+etl.ensure_db()
 
 def run(sql, params=()):
     db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
@@ -19,7 +17,7 @@ def run(sql, params=()):
 
 def where(dates=True):
     conds, params = [], []
-    for key, cond in (("city", "city=?"), ("category", "category=?"), ("start", "order_date>=?"), ("end", "order_date<=?")):
+    for key, cond in (("country", "country=?"), ("start", "order_date>=?"), ("end", "order_date<=?")):
         v = request.args.get(key)
         if not v or (not dates and key in ("start", "end")): continue
         if key in ("start", "end"):
@@ -33,8 +31,7 @@ def home(): return render_template("index.html")
 
 @app.get("/api/meta")
 def meta():
-    return jsonify(cities=[r["city"] for r in run("SELECT DISTINCT city FROM customers ORDER BY 1")],
-        categories=[r["category"] for r in run("SELECT DISTINCT category FROM products ORDER BY 1")],
+    return jsonify(countries=[r["country"] for r in run("SELECT DISTINCT country FROM orders ORDER BY 1")],
         range=run("SELECT MIN(order_date) start, MAX(order_date) end FROM orders")[0],
         quality={r["metric"]: r["value"] for r in run("SELECT * FROM quality")})
 
@@ -64,8 +61,8 @@ def dashboard():
     for r in q(Q.RFM):
         s = segments.setdefault(r["segment"], {"segment": r["segment"], "customers": 0, "revenue": 0})
         s["customers"] += 1; s["revenue"] += r["monetary"]
-    return jsonify(previous=previous_kpi(w, p), kpi=q(Q.KPI)[0], monthly=q(Q.MONTHLY), category=q(Q.CATEGORY), city=q(Q.CITY),
-        delivery=q(Q.DELIVERY), products=q(Q.PRODUCTS), cohort=cohort,
+    return jsonify(previous=previous_kpi(w, p), kpi=q(Q.KPI)[0], monthly=q(Q.MONTHLY), country=q(Q.COUNTRY),
+        weekday=q(Q.WEEKDAY), products=q(Q.PRODUCTS), cohort=cohort,
         segments=sorted(segments.values(), key=lambda s: -s["revenue"]))
 
 @app.get("/api/export")
@@ -74,7 +71,7 @@ def export():
     seg = request.args.get("segment")
     rows = [r for r in run(Q.RFM.format(w=w), p) if not seg or r["segment"] == seg]
     out = io.StringIO()
-    writer = csv.DictWriter(out, "customer_id city recency frequency monetary segment".split())
+    writer = csv.DictWriter(out, "customer_id country recency frequency monetary segment".split())
     writer.writeheader(); writer.writerows(rows)
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=customer_segments.csv"})
