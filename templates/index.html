@@ -93,11 +93,11 @@ function insights(d){
  $("insights").innerHTML="<h2>What the data says</h2><ul>"+out.map(t=>`<li>${t}</li>`).join("")+"</ul>";
 }
 keys.forEach(k=>$(k).onchange=load);
-$("reset").onclick=()=>{keys.forEach(k=>$(k).value="");load()};
+$("reset").onclick=()=>{keys.forEach(k=>$(k).value=$(k).defaultValue||"");load()};
 $("export").onclick=()=>{const p=params();if($("segment").value)p.set("segment",$("segment").value);location.href="/api/export?"+p};
 (async()=>{try{
  const m=await (await fetch("/api/meta")).json();
- ["start","end"].forEach(id=>{$(id).min=m.range.start;$(id).max=m.range.end});
+ ["start","end"].forEach(id=>{$(id).min=m.range.start;$(id).max=m.range.end;$(id).defaultValue=m.range[id]});
  [["country",m.countries]].forEach(([id,l])=>l.forEach(v=>$(id).add(new Option(v))));
  const q=m.quality;
  $("quality").textContent=`Source: UCI Online Retail (Daqing Chen), CC BY 4.0. Data ${m.range.start} to ${m.range.end}. Cleaning: ${q.raw_rows} raw rows; ${q.duplicate_rows} duplicate, ${q.non_product_rows} non-product and ${q.invalid_price_or_adjustment_rows} invalid rows removed. ${q.rows_without_customer_id} rows have no customer ID and are left out of customer analysis.`;
